@@ -17,7 +17,11 @@ depends_on: Union[str, Sequence[str], None] = None
 
 
 def upgrade() -> None:
-    op.add_column("backtest_runs", sa.Column("report_json", sa.Text(), nullable=True))
+    conn = op.get_bind()
+    insp = sa.inspect(conn)
+    cols = {c["name"] for c in insp.get_columns("backtest_runs")}
+    if "report_json" not in cols:
+        op.add_column("backtest_runs", sa.Column("report_json", sa.Text(), nullable=True))
 
 
 def downgrade() -> None:

@@ -5,7 +5,14 @@ from datetime import date
 import pandas as pd
 
 from quant_lab.data.cache import ParquetCache
-from quant_lab.data.providers.adata_provider import AdataProvider
+from quant_lab.data.providers.adata_provider import AdataProvider, normalize_adata_stock_code
+
+
+def test_normalize_adata_stock_code() -> None:
+    assert normalize_adata_stock_code("600000.SH") == "600000"
+    assert normalize_adata_stock_code("000001.SZ") == "000001"
+    assert normalize_adata_stock_code("600000") == "600000"
+    assert normalize_adata_stock_code(" 688001.BJ ") == "688001"
 
 
 def test_adata_provider_normalize_and_validate(tmp_path) -> None:

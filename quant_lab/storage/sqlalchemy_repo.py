@@ -31,7 +31,7 @@ class BacktestRunModel(Base):
 
 
 class SyncBarDayModel(Base):
-    """按交易日落库的行情（与回测 parquet 缓存独立）。"""
+    """按交易日落库的行情；回测引擎只读此表，不直接请求 adata。"""
 
     __tablename__ = "sync_bar_days"
 

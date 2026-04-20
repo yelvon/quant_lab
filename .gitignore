@@ -19,6 +19,7 @@ build/
 !.env.example
 
 # Frontend
+node_modules/
 web/node_modules/
 web/dist/
 

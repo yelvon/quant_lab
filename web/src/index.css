@@ -65,6 +65,8 @@ a:hover {
   gap: 16px;
   position: relative;
   overflow: hidden;
+  /* 高于 .loading-overlay(9999)，同步/回测加载时仍可点击顶部 Tab 切换页面 */
+  z-index: 10001;
 }
 
 .ql-header::before {
@@ -498,6 +500,96 @@ input[type="checkbox"] {
   margin-top: 14px;
   color: var(--text-secondary);
   font-size: 14px;
+}
+
+.sync-progress-panel {
+  background: var(--bg-secondary);
+  border: 1px solid var(--border-color);
+  border-radius: 12px;
+  padding: 20px 24px;
+  max-width: min(560px, 92vw);
+  width: 100%;
+  box-shadow: 0 8px 32px rgba(0, 0, 0, 0.45);
+}
+
+.sync-progress-header {
+  display: flex;
+  align-items: flex-start;
+  gap: 16px;
+}
+
+.sync-progress-header-main {
+  flex: 1;
+  min-width: 0;
+}
+
+.sync-progress-title-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 10px;
+}
+
+.sync-progress-title-row .sync-progress-title {
+  margin-bottom: 0;
+}
+
+.sync-progress-hint {
+  font-size: 12px;
+  color: var(--text-secondary);
+  line-height: 1.4;
+  margin-top: 10px;
+  margin-bottom: 8px;
+}
+
+.sync-progress-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+
+.sync-progress-title {
+  font-size: 16px;
+  font-weight: 600;
+  color: var(--text-primary);
+  margin-bottom: 10px;
+}
+
+.sync-progress-bar-wrap {
+  height: 8px;
+  background: var(--bg-tertiary);
+  border-radius: 4px;
+  overflow: hidden;
+  margin-bottom: 8px;
+}
+
+.sync-progress-bar {
+  height: 100%;
+  background: linear-gradient(90deg, var(--accent-blue), var(--accent-purple));
+  border-radius: 4px;
+  transition: width 0.15s ease-out;
+}
+
+.sync-progress-meta {
+  font-size: 13px;
+  color: var(--text-secondary);
+}
+
+.sync-progress-log {
+  margin-top: 16px;
+  padding: 12px 14px;
+  max-height: min(280px, 40vh);
+  overflow: auto;
+  background: var(--bg-primary);
+  border: 1px solid var(--border-color);
+  border-radius: 8px;
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--text-secondary);
+  white-space: pre-wrap;
+  word-break: break-all;
 }
 
 @keyframes ql-spin {

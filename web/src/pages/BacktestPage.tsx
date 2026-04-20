@@ -1,6 +1,7 @@
 import ReactECharts from "echarts-for-react";
 import { useCallback, useMemo, useState } from "react";
 import {
+  formatApiError,
   getBacktest,
   runBacktest,
   type BacktestDetail,
@@ -148,9 +149,9 @@ function buildMonthlyChartOption(monthly: [string, number][]) {
 }
 
 export function BacktestPage() {
-  const [symbol, setSymbol] = useState("600000.SH");
-  const [start, setStart] = useState("2020-01-01");
-  const [end, setEnd] = useState("2024-01-01");
+  const [symbol, setSymbol] = useState("600000");
+  const [start, setStart] = useState("2024-01-01");
+  const [end, setEnd] = useState("2025-01-01");
   const [strategy, setStrategy] = useState("ma_cross");
   const [initialCash, setInitialCash] = useState(1_000_000);
   const [shortWindow, setShortWindow] = useState(5);
@@ -202,7 +203,7 @@ export function BacktestPage() {
       setSummary(res);
       await loadDetail(res.run_id);
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
+      setError(formatApiError(err));
       setSummary(null);
       setDetail(null);
     } finally {
@@ -219,7 +220,7 @@ export function BacktestPage() {
       await loadDetail(lookupId.trim());
       setSummary(null);
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
+      setError(formatApiError(err));
       setDetail(null);
     } finally {
       setLoading(false);

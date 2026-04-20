@@ -1,0 +1,13 @@
+{
+  "name": "quant-lab",
+  "private": true,
+  "scripts": {
+    "dev": "exec bash scripts/dev.sh",
+    "dev:concurrent": "concurrently -k -n api,web -c blue,magenta \"npm run dev:api\" \"npm run dev:web\"",
+    "dev:api": "python -m uvicorn quant_lab.interfaces.api:app --reload --host 127.0.0.1 --port 8000",
+    "dev:web": "npm run dev --prefix web"
+  },
+  "devDependencies": {
+    "concurrently": "^9.1.2"
+  }
+}

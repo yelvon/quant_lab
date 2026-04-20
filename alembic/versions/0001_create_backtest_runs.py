@@ -19,6 +19,7 @@ depends_on: Union[str, Sequence[str], None] = None
 
 
 def upgrade() -> None:
+    # 与 SqlAlchemy create_all 并存：库中可能已有表但 alembic_version 未记录，需幂等
     op.create_table(
         "backtest_runs",
         sa.Column("run_id", sa.String(length=64), nullable=False),
@@ -31,8 +32,15 @@ def upgrade() -> None:
         sa.Column("trades_json", sa.Text(), nullable=False),
         sa.Column("created_at", sa.DateTime(), nullable=False),
         sa.PrimaryKeyConstraint("run_id"),
+        if_not_exists=True,
     )
-    op.create_index("ix_backtest_runs_symbol", "backtest_runs", ["symbol"], unique=False)
+    op.create_index(
+        "ix_backtest_runs_symbol",
+        "backtest_runs",
+        ["symbol"],
+        unique=False,
+        if_not_exists=True,
+    )
 
 
 def downgrade() -> None:

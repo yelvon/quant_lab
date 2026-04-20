@@ -4,6 +4,10 @@ from datetime import date
 
 import typer
 
+from quant_lab.net_env import ensure_eastmoney_no_proxy
+
+ensure_eastmoney_no_proxy()
+
 from quant_lab.app import build_engine, build_strategy_registry
 from quant_lab.config import settings
 from quant_lab.core.contracts import BacktestRequest

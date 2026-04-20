@@ -1,8 +1,9 @@
 from __future__ import annotations
 
+import logging
 from dataclasses import dataclass
 from datetime import date, datetime
-from typing import Literal, Optional, Tuple
+from typing import Any, Iterator, Literal, Optional, Tuple
 
 import pandas as pd
 from sqlalchemy import and_, select
@@ -11,6 +12,41 @@ from sqlalchemy.orm import Session
 
 from quant_lab.data.providers.adata_provider import AdataProvider
 from quant_lab.storage.sqlalchemy_repo import SyncBarDayModel, SyncDayStatusModel
+
+logger = logging.getLogger(__name__)
+if not logger.handlers:
+    _handler = logging.StreamHandler()
+    _handler.setFormatter(
+        logging.Formatter(
+            "%(asctime)s | %(levelname)s | bar_sync | %(message)s",
+            datefmt="%H:%M:%S",
+        )
+    )
+    logger.addHandler(_handler)
+    logger.setLevel(logging.INFO)
+    logger.propagate = False
+
+# 同一请求覆盖的日历跨度（交易日列表的首末日之差）。批量拉取可减少东财接口逐日空表/限流问题。
+CHUNK_MAX_CALENDAR_DAYS = 90
+
+
+def _split_trade_day_chunks(
+    trade_days: list[date], max_calendar_days: int
+) -> list[tuple[int, int]]:
+    """将交易日索引切成多段，每段首尾日历差不超过 max_calendar_days。"""
+    if not trade_days:
+        return []
+    out: list[tuple[int, int]] = []
+    i = 0
+    n = len(trade_days)
+    while i < n:
+        seg0 = trade_days[i]
+        j = i
+        while j + 1 < n and (trade_days[j + 1] - seg0).days <= max_calendar_days:
+            j += 1
+        out.append((i, j))
+        i = j + 1
+    return out
 
 
 def list_trade_dates(start: date, end: date) -> list[date]:
@@ -103,22 +139,15 @@ class BarSyncService:
         ).scalar_one_or_none()
         return st is not None and bar is not None
 
-    def _process_one_day(
+    def _persist_trading_day(
         self,
         session: Session,
         symbol: str,
         timeframe: str,
         d: date,
+        day_df: pd.DataFrame,
     ) -> Literal["ok", "fail"]:
-        try:
-            raw = self._provider.get_bars(symbol, timeframe, d, d)
-        except Exception as exc:
-            self._upsert_status(
-                session, symbol, timeframe, d, "failed", str(exc)[:2000]
-            )
-            return "fail"
-
-        day_df = _pick_day_row(raw, d)
+        """将已截取的单日 K 线写入库（day_df 为当日 0/1 行）。"""
         if day_df is None or day_df.empty:
             self._upsert_status(
                 session,
@@ -171,6 +200,24 @@ class BarSyncService:
         self._upsert_status(session, symbol, timeframe, d, "complete", None)
         return "ok"
 
+    def _process_one_day(
+        self,
+        session: Session,
+        symbol: str,
+        timeframe: str,
+        d: date,
+    ) -> Literal["ok", "fail"]:
+        try:
+            raw = self._provider.get_bars(symbol, timeframe, d, d)
+        except Exception as exc:
+            self._upsert_status(
+                session, symbol, timeframe, d, "failed", str(exc)[:2000]
+            )
+            return "fail"
+
+        day_df = _pick_day_row(raw, d)
+        return self._persist_trading_day(session, symbol, timeframe, d, day_df)
+
     @staticmethod
     def _upsert_status(
         session: Session,
@@ -191,6 +238,144 @@ class BarSyncService:
             )
         )
 
+    def iter_sync_range(
+        self,
+        symbol: str,
+        timeframe: str,
+        start: date,
+        end: date,
+    ) -> Iterator[dict[str, Any]]:
+        """逐日同步并产出 NDJSON 可用事件；服务端同时写 logging。"""
+        if timeframe != "1d":
+            raise ValueError("当前仅支持 1d")
+
+        trade_days = list_trade_dates(start, end)
+        total = len(trade_days)
+        logger.info(
+            "行情同步开始 symbol=%s timeframe=%s 交易日数=%d 区间=%s..%s",
+            symbol,
+            timeframe,
+            total,
+            start,
+            end,
+        )
+        yield {
+            "type": "start",
+            "symbol": symbol,
+            "timeframe": timeframe,
+            "total": total,
+            "start": start.isoformat(),
+            "end": end.isoformat(),
+        }
+
+        processed = 0
+        skipped = 0
+        succeeded = 0
+        failed = 0
+
+        chunks = _split_trade_day_chunks(trade_days, CHUNK_MAX_CALENDAR_DAYS)
+        logger.info(
+            "行情同步分块拉取：共 %d 段（每段最多跨 %d 个自然日）",
+            len(chunks),
+            CHUNK_MAX_CALENDAR_DAYS,
+        )
+
+        with Session(self.engine) as session:
+            for i0, i1 in chunks:
+                cal_lo, cal_hi = trade_days[i0], trade_days[i1]
+                chunk_df: pd.DataFrame | None = None
+                chunk_err: str | None = None
+                try:
+                    chunk_df = self._provider.get_bars(
+                        symbol, timeframe, cal_lo, cal_hi
+                    )
+                except Exception as exc:
+                    chunk_err = str(exc)[:2000]
+                    logger.warning(
+                        "行情同步 chunk 拉取失败 %s..%s: %s",
+                        cal_lo,
+                        cal_hi,
+                        chunk_err,
+                    )
+
+                for idx in range(i0, i1 + 1):
+                    d = trade_days[idx]
+                    pos = idx + 1
+                    processed += 1
+                    if self._is_complete(session, symbol, timeframe, d):
+                        skipped += 1
+                        logger.info(
+                            "行情同步 [%d/%d] %s %s 跳过(已完整)",
+                            pos,
+                            total,
+                            symbol,
+                            d,
+                        )
+                        yield {
+                            "type": "progress",
+                            "current": pos,
+                            "total": total,
+                            "trade_date": d.isoformat(),
+                            "result": "skipped_complete",
+                        }
+                        continue
+
+                    if chunk_df is None:
+                        self._upsert_status(
+                            session,
+                            symbol,
+                            timeframe,
+                            d,
+                            "failed",
+                            chunk_err or "chunk 行情拉取失败",
+                        )
+                        r = "fail"
+                        failed += 1
+                    else:
+                        day_df = _pick_day_row(chunk_df, d)
+                        r = self._persist_trading_day(
+                            session, symbol, timeframe, d, day_df
+                        )
+                        if r == "ok":
+                            succeeded += 1
+                        else:
+                            failed += 1
+
+                    session.commit()
+                    logger.info(
+                        "行情同步 [%d/%d] %s %s -> %s",
+                        pos,
+                        total,
+                        symbol,
+                        d,
+                        r,
+                    )
+                    yield {
+                        "type": "progress",
+                        "current": pos,
+                        "total": total,
+                        "trade_date": d.isoformat(),
+                        "result": r,
+                    }
+
+        logger.info(
+            "行情同步结束 symbol=%s 处理=%d 跳过=%d 成功=%d 失败=%d",
+            symbol,
+            processed,
+            skipped,
+            succeeded,
+            failed,
+        )
+        yield {
+            "type": "done",
+            "symbol": symbol,
+            "timeframe": timeframe,
+            "processed": processed,
+            "skipped_complete": skipped,
+            "succeeded": succeeded,
+            "failed": failed,
+        }
+
     def sync_range(
         self,
         symbol: str,
@@ -198,35 +383,18 @@ class BarSyncService:
         start: date,
         end: date,
     ) -> SyncSummary:
-        if timeframe != "1d":
-            raise ValueError("当前仅支持 1d")
-
-        trade_days = list_trade_dates(start, end)
-        processed = 0
-        skipped = 0
-        succeeded = 0
-        failed = 0
-
-        with Session(self.engine) as session:
-            for d in trade_days:
-                processed += 1
-                if self._is_complete(session, symbol, timeframe, d):
-                    skipped += 1
-                    continue
-
-                r = self._process_one_day(session, symbol, timeframe, d)
-                session.commit()
-                if r == "ok":
-                    succeeded += 1
-                else:
-                    failed += 1
-
-        return SyncSummary(
-            processed=processed,
-            skipped_complete=skipped,
-            succeeded=succeeded,
-            failed=failed,
-        )
+        summary: SyncSummary | None = None
+        for ev in self.iter_sync_range(symbol, timeframe, start, end):
+            if ev.get("type") == "done":
+                summary = SyncSummary(
+                    processed=int(ev["processed"]),
+                    skipped_complete=int(ev["skipped_complete"]),
+                    succeeded=int(ev["succeeded"]),
+                    failed=int(ev["failed"]),
+                )
+        if summary is None:
+            raise RuntimeError("同步未产生结束事件")
+        return summary
 
     def status_rows(
         self, symbol: str, timeframe: str, start: date, end: date

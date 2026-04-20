@@ -1,16 +1,23 @@
 from __future__ import annotations
 
+from quant_lab.net_env import ensure_eastmoney_no_proxy
+
+ensure_eastmoney_no_proxy()
+
+import json
 from datetime import date
-from typing import List, Optional
+from typing import Iterator, List, Optional
 
 from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field, model_validator
 
 from quant_lab.app import build_engine, build_strategy_registry
 from quant_lab.config import settings
 from quant_lab.core.contracts import BacktestRequest
 from quant_lab.services.bar_sync import BarSyncService
+from quant_lab.services.sync_inventory import list_sync_inventory
 from quant_lab.storage.sqlalchemy_repo import SqlAlchemyResultRepository
 
 app = FastAPI(title="Quant Lab API", version="0.1.0")
@@ -99,7 +106,10 @@ def run_backtest(payload: BacktestRunRequest) -> dict[str, object]:
         stop_loss_pct=payload.stop_loss_pct,
         take_profit_pct=payload.take_profit_pct,
     )
-    result = engine.run(req, strategy)
+    try:
+        result = engine.run(req, strategy)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
     return {
         "run_id": result.run_id,
         "symbol": result.symbol,
@@ -152,6 +162,20 @@ def get_backtest(run_id: str) -> dict[str, object]:
     }
 
 
+def _sync_ndjson_stream(payload: SyncBarsRequest) -> StreamingResponse:
+    def gen() -> Iterator[bytes]:
+        for ev in sync_service.iter_sync_range(
+            payload.symbol,
+            payload.timeframe,
+            payload.start,
+            payload.end,
+        ):
+            line = json.dumps(ev, ensure_ascii=False, default=str) + "\n"
+            yield line.encode("utf-8")
+
+    return StreamingResponse(gen(), media_type="application/x-ndjson")
+
+
 @app.post("/api/v1/sync/bars")
 def sync_bars(payload: SyncBarsRequest) -> dict[str, object]:
     summary = sync_service.sync_range(
@@ -170,12 +194,25 @@ def sync_bars(payload: SyncBarsRequest) -> dict[str, object]:
     }
 
 
+@app.post("/api/v1/sync/bars/stream")
+def sync_bars_stream(payload: SyncBarsRequest) -> StreamingResponse:
+    """NDJSON 流：start → 多条 progress → done；用于前端展示进度。"""
+    return _sync_ndjson_stream(payload)
+
+
 @app.get("/api/v1/sync/bars/status")
 def sync_bars_status(
     symbol: str, timeframe: str, start: date, end: date
 ) -> dict[str, object]:
     rows = sync_service.status_rows(symbol, timeframe, start, end)
     return {"rows": rows}
+
+
+@app.get("/api/v1/sync/inventory")
+def sync_inventory() -> dict[str, object]:
+    """已落库 K 线汇总：代码、简称、周期、库内起止日、区间内交易日总数、已同步天数。"""
+    items = list_sync_inventory(repository.engine)
+    return {"items": items}
 
 
 @app.post("/api/v1/sync/bars/retry")
@@ -194,6 +231,12 @@ def sync_bars_retry(payload: SyncBarsRequest) -> dict[str, object]:
         "succeeded": summary.succeeded,
         "failed": summary.failed,
     }
+
+
+@app.post("/api/v1/sync/bars/retry/stream")
+def sync_bars_retry_stream(payload: SyncBarsRequest) -> StreamingResponse:
+    """与「开始同步」相同逻辑（已完整日会跳过），流式返回进度。"""
+    return _sync_ndjson_stream(payload)
 
 
 @app.post("/api/v1/sync/bars/clear-failed")

@@ -1,0 +1,23 @@
+# 本地开发用 PostgreSQL，与默认 QLAB_DATABASE_URL 对齐。
+# 启动：docker compose up -d
+# 停止：docker compose down（数据卷 qlab_pgdata 会保留）
+
+services:
+  db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: quant_lab
+      POSTGRES_PASSWORD: quant_lab
+      POSTGRES_DB: quant_lab
+    ports:
+      - "5432:5432"
+    volumes:
+      - qlab_pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U quant_lab -d quant_lab"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+volumes:
+  qlab_pgdata:

@@ -24,6 +24,137 @@ if not logger.handlers:
     logger.propagate = False
 
 
+def fetch_adata_raw(symbol: str, start: date, end: date) -> pd.DataFrame:
+    """
+    仅通过 adata（东财 + 可选百度回退）拉取日线原始 DataFrame。
+    供多数据源链最后一档或其它模块复用。
+    """
+    try:
+        import adata
+    except ImportError as exc:
+        logger.exception("未安装 adata")
+        raise RuntimeError("未安装 adata，请先执行 pip install adata") from exc
+
+    code = normalize_adata_stock_code(symbol)
+    if code != symbol.strip():
+        logger.info(
+            "adata 请求将使用规范化代码: 输入=%r -> stock_code=%r（与 adata README 6 位一致）",
+            symbol,
+            code,
+        )
+    req_start, req_end = start, end
+    if start == end:
+        req_end = start + timedelta(days=45)
+        logger.info(
+            "单日拉取扩展请求区间 %s..%s（避免东财 beg==end 空表）",
+            req_start.isoformat(),
+            req_end.isoformat(),
+        )
+    sd = req_start.strftime("%Y-%m-%d")
+    ed = req_end.strftime("%Y-%m-%d")
+
+    if hasattr(adata.stock.market, "get_market"):
+        logger.info(
+            "调用 adata.stock.market.get_market(stock_code=%r, start_date=%r, end_date=%r, k_type=1, adjust_type=1)",
+            code,
+            sd,
+            ed,
+        )
+        try:
+            raw = adata.stock.market.get_market(
+                stock_code=code,
+                start_date=sd,
+                end_date=ed,
+                k_type=1,
+                adjust_type=1,
+            )
+        except Exception:
+            logger.exception(
+                "adata.get_market 抛错 输入=%r stock_code=%r %s..%s",
+                symbol,
+                code,
+                sd,
+                ed,
+            )
+            raise
+        shape = getattr(raw, "shape", None)
+        cols = list(raw.columns) if raw is not None and hasattr(raw, "columns") else None
+        logger.info(
+            "adata.get_market 返回 shape=%s columns=%s",
+            shape,
+            cols[:20] if cols else None,
+        )
+        if raw is None or (hasattr(raw, "empty") and raw.empty):
+            logger.warning(
+                "东财 get_market 空表: stock_code=%r 区间=%s..%s；"
+                "将按 adata 其它接口惯例尝试百度备用源。",
+                code,
+                sd,
+                ed,
+            )
+            try:
+                from adata.stock.market.stock_market.stock_market_baidu import (
+                    StockMarketBaiDu,
+                )
+
+                raw_bd = StockMarketBaiDu().get_market(
+                    stock_code=code,
+                    start_date=sd,
+                    end_date=ed,
+                    k_type=1,
+                    adjust_type=1,
+                )
+                if raw_bd is not None and not getattr(raw_bd, "empty", True):
+                    logger.info(
+                        "百度备用源返回 shape=%s（adata 源码中分时/五档等对主源为空时的回退思路）",
+                        getattr(raw_bd, "shape", None),
+                    )
+                    return raw_bd
+                logger.warning("百度备用源仍为空")
+            except Exception as exc:
+                logger.warning("百度备用源调用失败: %s", exc)
+        return raw
+
+    if hasattr(adata.stock.market, "daily"):
+        logger.info(
+            "调用 adata.stock.market.daily(symbol=%r, start_date=%r, end_date=%r)",
+            code,
+            sd,
+            ed,
+        )
+        try:
+            raw = adata.stock.market.daily(
+                symbol=code,
+                start_date=sd,
+                end_date=ed,
+            )
+        except Exception:
+            logger.exception(
+                "adata.daily 抛错 输入=%r code=%r %s..%s",
+                symbol,
+                code,
+                sd,
+                ed,
+            )
+            raise
+        logger.info(
+            "adata.daily 返回 shape=%s",
+            getattr(raw, "shape", None),
+        )
+        if raw is None or (hasattr(raw, "empty") and raw.empty):
+            logger.warning(
+                "adata.daily 返回空表: symbol=%r code=%r 区间=%s..%s",
+                symbol,
+                code,
+                sd,
+                ed,
+            )
+        return raw
+
+    logger.error("当前 adata 版本未找到 get_market / daily")
+    raise RuntimeError("当前 adata 版本未找到可用的日线接口，请检查版本与文档")
+
+
 def normalize_adata_stock_code(symbol: str) -> str:
     """
     adata `stock.market.get_market` 要求 **6 位数字** `stock_code`（见官方 README 示例）。
@@ -94,110 +225,12 @@ class AdataProvider(MarketDataProvider):
             )
             return self._fetcher(symbol, start, end)
 
-        try:
-            import adata
-        except ImportError as exc:
-            logger.exception("未安装 adata")
-            raise RuntimeError("未安装 adata，请先执行 pip install adata") from exc
+        # DSA 风格：多数据源按 QLAB_BAR_SOURCE_CHAIN 依次尝试，末档为 adata
+        from quant_lab.data.providers.multi_source_daily import fetch_daily_bars_chain
 
-        code = normalize_adata_stock_code(symbol)
-        if code != symbol.strip():
-            logger.info(
-                "adata 请求将使用规范化代码: 输入=%r -> stock_code=%r（与 adata README 6 位一致）",
-                symbol,
-                code,
-            )
-        req_start, req_end = start, end
-        if start == end:
-            # 东方财富 push2his kline：beg 与 end 同为一日时常返回空 klines；扩成短区间由上层按日截取
-            req_end = start + timedelta(days=45)
-            logger.info(
-                "单日拉取扩展请求区间 %s..%s（避免东财 beg==end 空表）",
-                req_start.isoformat(),
-                req_end.isoformat(),
-            )
-        sd = req_start.strftime("%Y-%m-%d")
-        ed = req_end.strftime("%Y-%m-%d")
-
-        if hasattr(adata.stock.market, "get_market"):
-            logger.info(
-                "调用 adata.stock.market.get_market(stock_code=%r, start_date=%r, end_date=%r, k_type=1, adjust_type=1)",
-                code,
-                sd,
-                ed,
-            )
-            try:
-                raw = adata.stock.market.get_market(
-                    stock_code=code,
-                    start_date=sd,
-                    end_date=ed,
-                    k_type=1,
-                    adjust_type=1,
-                )
-            except Exception:
-                logger.exception(
-                    "adata.get_market 抛错 输入=%r stock_code=%r %s..%s",
-                    symbol,
-                    code,
-                    sd,
-                    ed,
-                )
-                raise
-            shape = getattr(raw, "shape", None)
-            cols = list(raw.columns) if raw is not None and hasattr(raw, "columns") else None
-            logger.info(
-                "adata.get_market 返回 shape=%s columns=%s",
-                shape,
-                cols[:20] if cols else None,
-            )
-            if raw is None or (hasattr(raw, "empty") and raw.empty):
-                logger.warning(
-                    "adata 返回空表: 请核对 stock_code 为 6 位（勿使用 600000.SH 作为传给接口的代码，"
-                    "已规范化=%r）；区间=%s..%s；若仍为空可能是网络、限流或该区间无数据。",
-                    code,
-                    sd,
-                    ed,
-                )
-            return raw
-
-        if hasattr(adata.stock.market, "daily"):
-            logger.info(
-                "调用 adata.stock.market.daily(symbol=%r, start_date=%r, end_date=%r)",
-                code,
-                sd,
-                ed,
-            )
-            try:
-                raw = adata.stock.market.daily(
-                    symbol=code,
-                    start_date=sd,
-                    end_date=ed,
-                )
-            except Exception:
-                logger.exception(
-                    "adata.daily 抛错 输入=%r code=%r %s..%s",
-                    symbol,
-                    code,
-                    sd,
-                    ed,
-                )
-                raise
-            logger.info(
-                "adata.daily 返回 shape=%s",
-                getattr(raw, "shape", None),
-            )
-            if raw is None or (hasattr(raw, "empty") and raw.empty):
-                logger.warning(
-                    "adata.daily 返回空表: symbol=%r code=%r 区间=%s..%s",
-                    symbol,
-                    code,
-                    sd,
-                    ed,
-                )
-            return raw
-
-        logger.error("当前 adata 版本未找到 get_market / daily")
-        raise RuntimeError("当前 adata 版本未找到可用的日线接口，请检查版本与文档")
+        raw, src = fetch_daily_bars_chain(symbol, start, end)
+        logger.info("日线原始数据来自: %s", src)
+        return raw
 
     def _normalize(self, df: pd.DataFrame) -> pd.DataFrame:
         if df is None or df.empty:

@@ -47,3 +47,4 @@ def test_backtest_engine_runs() -> None:
     assert result.symbol == "600000.SH"
     assert len(result.equity_curve) == 40
     assert len(result.drawdown_curve) == 40
+    assert len(result.trades) >= 1, "均线交叉策略在趋势行情下应能产生成交（除非风控裁剪为 0）"

@@ -53,7 +53,7 @@ if [[ "$RUN_MIGRATE" -eq 1 ]]; then
   echo "[setup] 数据库迁移 alembic upgrade head ..."
   "$PY" -m alembic upgrade head
 else
-  echo "[setup] 已跳过 alembic（默认）。表结构由服务启动时的 create_all 维护；若需 Alembic 管理版本请使用: bash scripts/setup.sh --migrate"
+  echo "[setup] 已跳过 alembic（默认）。表结构由服务启动时的 create_all 维护；若需 Alembic 管理版本请使用: bash scripts/setup.sh --migrate（请先启动 PostgreSQL 或设置 QLAB_DATABASE_URL）"
 fi
 
 echo "[setup] 完成。启动开发服务请执行: bash scripts/dev.sh"

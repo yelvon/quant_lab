@@ -9,7 +9,7 @@ export default function App() {
         <header className="ql-header">
           <div className="ql-header-content">
             <h1>Quant Lab</h1>
-            <p>A 股量化回测 · 行情同步（adata）</p>
+            <p>A 股量化回测 · 行情同步</p>
           </div>
           <div className="ql-header-actions">
             <nav className="tabs">

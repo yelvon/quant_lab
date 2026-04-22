@@ -58,7 +58,11 @@ class SyncDayStatusModel(Base):
 
 class SqlAlchemyResultRepository(ResultRepository):
     def __init__(self, database_url: str) -> None:
-        self.engine = create_engine(database_url, future=True)
+        self.engine = create_engine(
+            database_url,
+            future=True,
+            pool_pre_ping=True,
+        )
         Base.metadata.create_all(self.engine)
 
     def save(self, result: BacktestResult) -> None:

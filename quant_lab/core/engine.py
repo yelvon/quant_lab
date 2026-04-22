@@ -85,7 +85,20 @@ class BacktestEngine:
                 position_quantity=pos_qty,
             )
             signals = strategy.on_bar(bar, ctx)
+            equity_now = portfolio.equity({request.symbol: bar.close})
             for signal in signals:
+                if signal.side == Side.BUY:
+                    max_notional = equity_now * request.position_ratio
+                    max_qty = int(max_notional / bar.close / lot) * lot
+                    if max_qty < lot:
+                        continue
+                    qty = min(signal.quantity, max_qty)
+                    signal = Signal(
+                        symbol=signal.symbol,
+                        side=signal.side,
+                        quantity=qty,
+                        reason=signal.reason,
+                    )
                 if not risk_engine.allow(signal, portfolio, bar.close):
                     continue
                 trade = broker.execute(signal, bar)

@@ -37,10 +37,19 @@
 | POST | `/api/v1/sync/bars/retry` | 重试不完整日 |
 | POST | `/api/v1/sync/bars/retry/stream` | 重试，流式 |
 | GET | `/api/v1/sync/bars/status` | 区间内每日同步状态 |
+| GET | `/api/v1/sync/data-quality` | 只读数据质量：缺日、失败状态计数、OHLC 异常、`bar_source`/`adj_type` 分布 |
 | GET | `/api/v1/sync/inventory` | 已落库汇总（代码、区间、成功天数等） |
 | POST | `/api/v1/sync/bars/clear-failed` | 清除失败/不完整记录 |
+| POST | `/api/v1/backtests/portfolio` | 多标的按权重分仓回测并合并净值（日期交集上相加） |
+| GET | `/api/v1/research/walk-forward-windows` | 按交易日长度生成样本外切窗列表（不自动跑回测） |
+
+回测 `POST /api/v1/backtests` 支持可选字段：`stamp_duty_rate_sell`、`min_commission`、`t1_rules`（见 `/docs` 与 `quant_lab/config.py` 默认值）。
 
 回测详情中会包含扩展绩效（如胜率、盈亏比、平均持仓天数等）及资金曲线、回撤、月度收益等字段（以实际 API 响应为准）。
+
+## 同源部署静态前端（可选）
+
+构建 `web/dist` 后，设置 **`QLAB_SERVE_STATIC=true`**，且 **`QLAB_STATIC_WEB_DIST`** 指向该目录（默认 `web/dist`），启动 API 时会挂载 SPA；此时可将 **`QLAB_CORS_ORIGINS`** 设为与浏览器访问源一致或 `*`（不推荐生产）。
 
 ## CLI
 

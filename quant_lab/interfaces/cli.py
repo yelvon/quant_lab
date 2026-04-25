@@ -33,6 +33,13 @@ def run_backtest(
     long_window: int = typer.Option(20, help="长均线周期"),
     commission_rate: float = typer.Option(0.0003, help="手续费率"),
     slippage_bps: float = typer.Option(settings.default_slippage_bps, help="滑点(基点)"),
+    stamp_duty_rate_sell: float = typer.Option(
+        settings.default_stamp_duty_rate_sell, help="卖出印花税比例"
+    ),
+    min_commission: float = typer.Option(
+        settings.default_min_commission, help="单笔佣金下限(元)"
+    ),
+    t1_rules: bool = typer.Option(settings.default_t1_rules, help="是否启用 T+1"),
     position_ratio: float = typer.Option(0.3, help="仓位比例上限"),
 ) -> None:
     engine = build_engine()
@@ -53,6 +60,9 @@ def run_backtest(
         initial_cash=initial_cash,
         commission_rate=commission_rate,
         slippage_bps=slippage_bps,
+        stamp_duty_rate_sell=stamp_duty_rate_sell,
+        min_commission=min_commission,
+        t1_rules=t1_rules,
         position_ratio=position_ratio,
         short_window=short_window,
         long_window=long_window,

@@ -3,7 +3,7 @@ from __future__ import annotations
 from datetime import date, datetime
 from typing import Optional
 
-from sqlalchemy import Date, DateTime, Float, String, Text, create_engine, select
+from sqlalchemy import Date, DateTime, Float, String, Text, create_engine, inspect, select, text
 from sqlalchemy.orm import DeclarativeBase, Mapped, Session, mapped_column
 
 from quant_lab.core.contracts import BacktestResult
@@ -13,6 +13,30 @@ from quant_lab.storage.repository import ResultRepository
 
 class Base(DeclarativeBase):
     pass
+
+
+def _ensure_sync_bar_day_metadata_columns(engine) -> None:
+    """为已有库追加行情元数据列（create_all 不会改已存在表结构）。"""
+    insp = inspect(engine)
+    if not insp.has_table("sync_bar_days"):
+        return
+    existing = {c["name"] for c in insp.get_columns("sync_bar_days")}
+    added = False
+    with engine.begin() as conn:
+        if "bar_source" not in existing:
+            conn.execute(text("ALTER TABLE sync_bar_days ADD COLUMN bar_source VARCHAR(64)"))
+            added = True
+        if "adj_type" not in existing:
+            conn.execute(text("ALTER TABLE sync_bar_days ADD COLUMN adj_type VARCHAR(32)"))
+            added = True
+    if added:
+        with engine.begin() as conn:
+            conn.execute(
+                text("UPDATE sync_bar_days SET bar_source = 'legacy' WHERE bar_source IS NULL")
+            )
+            conn.execute(
+                text("UPDATE sync_bar_days SET adj_type = 'unknown' WHERE adj_type IS NULL")
+            )
 
 
 class BacktestRunModel(Base):
@@ -43,6 +67,10 @@ class SyncBarDayModel(Base):
     low: Mapped[float] = mapped_column(Float)
     close: Mapped[float] = mapped_column(Float)
     volume: Mapped[float] = mapped_column(Float, default=0.0)
+    #: 写入时的数据源标签（可追溯，不等价于「官方复权认定」）
+    bar_source: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
+    #: 复权口径占位：请结合 `docs/data-lineage.md` 与 `QLAB_BAR_ADJ_TYPE` 配置理解
+    adj_type: Mapped[Optional[str]] = mapped_column(String(32), nullable=True)
 
 
 class SyncDayStatusModel(Base):
@@ -64,6 +92,7 @@ class SqlAlchemyResultRepository(ResultRepository):
             pool_pre_ping=True,
         )
         Base.metadata.create_all(self.engine)
+        _ensure_sync_bar_day_metadata_columns(self.engine)
 
     def save(self, result: BacktestResult) -> None:
         import json

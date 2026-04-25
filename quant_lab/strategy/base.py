@@ -14,6 +14,8 @@ class StrategyContext:
     close_history: list[float]
     has_position: bool
     position_quantity: float = 0.0
+    #: T+1 下当日买入不可卖；未设置时策略应回退为 `position_quantity`
+    sellable_quantity: float = 0.0
 
 
 class Strategy(ABC):

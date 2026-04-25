@@ -35,7 +35,7 @@ cd /path/to/quant_lab && bash scripts/setup.sh && bash scripts/dev.sh
 - `setup.sh` 可重复执行（幂等）。
 - 默认**不**跑 `alembic`；首次连库会用 SQLAlchemy `create_all` 建表。需要 Alembic 时：`bash scripts/setup.sh --migrate`（须数据库已就绪）。
 - 未装 Node 时脚本会跳过 npm；装好 Node 后可再跑一次 `setup.sh`，或手动 `npm install` 与 `(cd web && npm install)`。
-- Windows 建议用 **Git Bash** 跑上述脚本。
+- Windows 建议用 **Git Bash** 跑上述脚本，或在仓库根用 **PowerShell** 执行 `.\scripts\setup.ps1` 与 `.\scripts\dev.ps1`（与 bash 版步骤等价；若提示执行策略，可先 `Set-ExecutionPolicy -Scope CurrentUser RemoteSigned`）。
 
 ## 仅依赖已装好：启动开发服务
 

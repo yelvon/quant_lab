@@ -6,10 +6,11 @@ from datetime import date, datetime
 from typing import Any, Iterator, Literal, Optional, Tuple
 
 import pandas as pd
-from sqlalchemy import and_, select
+from sqlalchemy import and_, func, select
 from sqlalchemy.engine import Engine
 from sqlalchemy.orm import Session
 
+from quant_lab.config import settings
 from quant_lab.data.providers.adata_provider import AdataProvider
 from quant_lab.storage.sqlalchemy_repo import SyncBarDayModel, SyncDayStatusModel
 
@@ -111,9 +112,17 @@ class SyncSummary:
 class BarSyncService:
     """按交易日同步行情；完整日跳过 adata 请求。"""
 
-    def __init__(self, engine: Engine) -> None:
+    def __init__(
+        self,
+        engine: Engine,
+        *,
+        bar_source: str | None = None,
+        adj_type: str | None = None,
+    ) -> None:
         self.engine = engine
         self._provider = AdataProvider(cache=None)
+        self._bar_source = bar_source or settings.bar_source_label
+        self._adj_type = adj_type or settings.bar_adj_type
 
     def _is_complete(
         self, session: Session, symbol: str, timeframe: str, d: date
@@ -195,6 +204,8 @@ class BarSyncService:
                 low=low,
                 close=c,
                 volume=v,
+                bar_source=self._bar_source,
+                adj_type=self._adj_type,
             )
         )
         self._upsert_status(session, symbol, timeframe, d, "complete", None)
@@ -514,3 +525,71 @@ class BarSyncService:
                     deleted_bars += 1
             session.commit()
         return deleted_status, deleted_bars
+
+    def data_quality_report(
+        self, symbol: str, timeframe: str, start: date, end: date
+    ) -> dict[str, object]:
+        """只读：覆盖度、缺日、失败状态日、OHLC 逻辑异常（low>high）与元数据分布。"""
+        trade_days = list_trade_dates(start, end)
+        n_expected = len(trade_days)
+        expected_set = set(trade_days)
+        with Session(self.engine) as session:
+            bars = (
+                session.execute(
+                    select(SyncBarDayModel).where(
+                        and_(
+                            SyncBarDayModel.symbol == symbol,
+                            SyncBarDayModel.timeframe == timeframe,
+                            SyncBarDayModel.trade_date >= start,
+                            SyncBarDayModel.trade_date <= end,
+                        )
+                    )
+                )
+                .scalars()
+                .all()
+            )
+            failed_ct = session.execute(
+                select(func.count()).select_from(SyncDayStatusModel).where(
+                    and_(
+                        SyncDayStatusModel.symbol == symbol,
+                        SyncDayStatusModel.timeframe == timeframe,
+                        SyncDayStatusModel.trade_date >= start,
+                        SyncDayStatusModel.trade_date <= end,
+                        SyncDayStatusModel.status == "failed",
+                    )
+                )
+            ).scalar_one()
+            incomplete_ct = session.execute(
+                select(func.count()).select_from(SyncDayStatusModel).where(
+                    and_(
+                        SyncDayStatusModel.symbol == symbol,
+                        SyncDayStatusModel.timeframe == timeframe,
+                        SyncDayStatusModel.trade_date >= start,
+                        SyncDayStatusModel.trade_date <= end,
+                        SyncDayStatusModel.status == "incomplete",
+                    )
+                )
+            ).scalar_one()
+
+        by_date = {b.trade_date: b for b in bars}
+        missing = sorted(expected_set - set(by_date.keys()))
+        ohlc_violations = sum(1 for b in bars if b.low > b.high)
+        extras = [d for d in by_date.keys() if d not in expected_set]
+        bar_sources = sorted({str(b.bar_source) for b in bars if b.bar_source})
+        adj_types = sorted({str(b.adj_type) for b in bars if b.adj_type})
+        return {
+            "symbol": symbol,
+            "timeframe": timeframe,
+            "start": start.isoformat(),
+            "end": end.isoformat(),
+            "expected_trade_days": n_expected,
+            "bars_in_range": len(bars),
+            "missing_trade_dates": [d.isoformat() for d in missing[:50]],
+            "missing_count": len(missing),
+            "extra_calendar_days_count": len(extras),
+            "sync_status_failed_count": int(failed_ct or 0),
+            "sync_status_incomplete_count": int(incomplete_ct or 0),
+            "ohlc_low_gt_high_count": ohlc_violations,
+            "distinct_bar_sources": bar_sources,
+            "distinct_adj_types": adj_types,
+        }

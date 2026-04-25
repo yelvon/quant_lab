@@ -31,12 +31,19 @@ class MACrossStrategy(Strategy):
                 )
             )
         elif short_ma < long_ma and ctx.has_position:
-            sell_qty = min(self.order_size, ctx.position_quantity) if ctx.position_quantity > 0 else self.order_size
+            lot = 100.0
+            cap = ctx.sellable_quantity
+            if cap < lot:
+                return signals
+            raw = min(self.order_size, cap)
+            sell_qty = int(raw / lot) * lot
+            if sell_qty <= 0:
+                return signals
             signals.append(
                 Signal(
                     symbol=bar.symbol,
                     side=Side.SELL,
-                    quantity=sell_qty,
+                    quantity=float(sell_qty),
                     reason="short_ma_below_long_ma",
                 )
             )

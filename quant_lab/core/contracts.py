@@ -17,6 +17,9 @@ class BacktestRequest:
     initial_cash: float = 1_000_000.0
     commission_rate: float = 0.0003
     slippage_bps: float = 5.0
+    stamp_duty_rate_sell: float = 0.0
+    min_commission: float = 0.0
+    t1_rules: bool = True
     position_ratio: float = 0.3
     short_window: int = 5
     long_window: int = 20

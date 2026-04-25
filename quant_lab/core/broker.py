@@ -11,7 +11,7 @@ class SimBroker:
     def execute(self, signal: Signal, bar: Bar) -> Trade:
         exec_price = self.execution_model.execution_price(bar.close, signal.side)
         notional = exec_price * signal.quantity
-        fee = self.execution_model.commission(notional)
+        fee = self.execution_model.commission(notional, signal.side)
         return Trade(
             symbol=signal.symbol,
             side=signal.side,

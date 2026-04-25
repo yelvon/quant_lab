@@ -53,6 +53,8 @@ class BacktestEngine:
         execution_model = FixedBpsExecutionModel(
             commission_rate=request.commission_rate,
             slippage_bps=request.slippage_bps,
+            stamp_duty_rate_sell=request.stamp_duty_rate_sell,
+            min_commission=request.min_commission,
         )
         broker = SimBroker(execution_model)
         risk_engine = RiskEngine(
@@ -74,8 +76,14 @@ class BacktestEngine:
 
         for bar in bars:
             closes.append(bar.close)
+            session_buy_qty = 0.0
             position = portfolio.positions.get(request.symbol)
             pos_qty = float(position.quantity) if position and position.quantity > 0 else 0.0
+            sellable = (
+                max(0.0, pos_qty - session_buy_qty)
+                if request.t1_rules
+                else pos_qty
+            )
             has_position = pos_qty > 0
             ctx = StrategyContext(
                 symbol=request.symbol,
@@ -83,6 +91,7 @@ class BacktestEngine:
                 close_history=closes,
                 has_position=has_position,
                 position_quantity=pos_qty,
+                sellable_quantity=sellable,
             )
             signals = strategy.on_bar(bar, ctx)
             equity_now = portfolio.equity({request.symbol: bar.close})
@@ -93,10 +102,25 @@ class BacktestEngine:
                     if max_qty < lot:
                         continue
                     qty = min(signal.quantity, max_qty)
+                    qty = int(qty / lot) * lot
+                    if qty < lot:
+                        continue
                     signal = Signal(
                         symbol=signal.symbol,
                         side=signal.side,
                         quantity=qty,
+                        reason=signal.reason,
+                    )
+                elif signal.side == Side.SELL:
+                    cap = max(0.0, pos_qty - session_buy_qty) if request.t1_rules else pos_qty
+                    q = min(signal.quantity, cap)
+                    q = int(q / lot) * lot
+                    if q < lot:
+                        continue
+                    signal = Signal(
+                        symbol=signal.symbol,
+                        side=signal.side,
+                        quantity=q,
                         reason=signal.reason,
                     )
                 if not risk_engine.allow(signal, portfolio, bar.close):
@@ -104,9 +128,16 @@ class BacktestEngine:
                 trade = broker.execute(signal, bar)
                 portfolio.cash = broker.apply_trade(portfolio.cash, portfolio.positions, trade)
                 portfolio.trades.append(trade)
+                if trade.side == Side.BUY:
+                    session_buy_qty += float(trade.quantity)
+                position = portfolio.positions.get(request.symbol)
+                pos_qty = float(position.quantity) if position and position.quantity > 0 else 0.0
 
             position = portfolio.positions.get(request.symbol)
             pos_qty = float(position.quantity) if position and position.quantity > 0 else 0.0
+            sellable_sl = (
+                max(0.0, pos_qty - session_buy_qty) if request.t1_rules else pos_qty
+            )
             if (
                 pos_qty > 0
                 and position
@@ -120,18 +151,22 @@ class BacktestEngine:
                 if request.take_profit_pct is not None and ret >= request.take_profit_pct:
                     exit_now = True
                 if exit_now:
-                    sig = Signal(
-                        symbol=request.symbol,
-                        side=Side.SELL,
-                        quantity=pos_qty,
-                        reason="stop_loss_or_take_profit",
-                    )
-                    if risk_engine.allow(sig, portfolio, bar.close):
-                        trade = broker.execute(sig, bar)
-                        portfolio.cash = broker.apply_trade(
-                            portfolio.cash, portfolio.positions, trade
+                    q_sl = int(sellable_sl / lot) * lot
+                    if q_sl < lot:
+                        pass
+                    else:
+                        sig = Signal(
+                            symbol=request.symbol,
+                            side=Side.SELL,
+                            quantity=float(q_sl),
+                            reason="stop_loss_or_take_profit",
                         )
-                        portfolio.trades.append(trade)
+                        if risk_engine.allow(sig, portfolio, bar.close):
+                            trade = broker.execute(sig, bar)
+                            portfolio.cash = broker.apply_trade(
+                                portfolio.cash, portfolio.positions, trade
+                            )
+                            portfolio.trades.append(trade)
 
             equity = portfolio.equity({request.symbol: bar.close})
             portfolio.history_equity.append((bar.timestamp, equity))
